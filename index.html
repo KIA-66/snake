@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>MediaPipe 生物拟态贪吃蛇 - 无限分数版</title>
+    
+    <!-- 引入 MediaPipe 库 (使用 CDN) -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            overflow: hidden;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background-color: #f0f8ff;
+        }
+
+        /* 游戏画布：全屏覆盖 */
+        #gameCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            /* 清新渐变背景 */
+            background: radial-gradient(circle at center, #fbfbfb 0%, #e6f3f8 100%);
+            touch-action: none;
+        }
+
+        /* UI 层 */
+        #uiLayer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+            pointer-events: none;
+        }
+
+        /* 动态分数板 */
+        .score-board {
+            position: absolute;
+            top: 25px;
+            left: 25px;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 10px 25px;
+            border-radius: 50px;
+            font-size: 28px;
+            font-weight: 800;
+            color: #333;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.08);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            transform-origin: center left;
+            transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        
+        .score-board.pop {
+            transform: scale(1.3);
+        }
+
+        .score-icon { color: #ff5252; }
+
+        /* 摄像头预览窗 - 右下角 */
+        .camera-box {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 150px;
+            height: 112px;
+            border-radius: 18px;
+            overflow: hidden;
+            border: 4px solid #fff;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.15);
+            background: #222;
+            z-index: 10;
+            transition: opacity 0.3s;
+        }
+
+        #inputVideo {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* 镜像翻转 */
+        }
+
+        /* 启动加载遮罩 */
+        #overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(255, 255, 255, 1);
+            z-index: 100;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            transition: opacity 0.5s ease;
+        }
+
+        .title {
+            font-size: 32px;
+            font-weight: bold;
+            color: #26a69a;
+            margin-bottom: 30px;
+            letter-spacing: 2px;
+        }
+
+        .loader-container {
+            width: 200px;
+            height: 6px;
+            background: #eee;
+            border-radius: 3px;
+            overflow: hidden;
+            margin-bottom: 15px;
+        }
+        
+        .loader-bar {
+            height: 100%;
+            width: 0%;
+            background: #26a69a;
+            animation: loading 2s infinite ease-in-out;
+            transform-origin: left;
+        }
+
+        @keyframes loading {
+            0% { transform: scaleX(0); }
+            50% { transform: scaleX(1); }
+            100% { transform: scaleX(0); transform-origin: right; }
+        }
+
+        .start-btn {
+            padding: 15px 45px;
+            background: #26a69a;
+            color: white;
+            border: none;
+            border-radius: 50px;
+            font-size: 20px;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 10px 20px rgba(38, 166, 154, 0.3);
+            transition: transform 0.2s, opacity 0.3s;
+            opacity: 0;
+            transform: translateY(20px);
+            pointer-events: none;
+        }
+
+        .start-btn.ready {
+            opacity: 1;
+            transform: translateY(0);
+            pointer-events: auto;
+        }
+
+        .start-btn:active { transform: scale(0.95); }
+
+        .status-text {
+            margin-top: 15px;
+            color: #999;
+            font-size: 14px;
+        }
+
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="uiLayer">
+        <div class="score-board" id="scoreBoard">
+            <span class="score-icon">🍎</span>
+            <span id="scoreVal">0</span>
+        </div>
+    </div>
+
+    <div class="camera-box">
+        <video id="inputVideo" playsinline muted autoplay></video>
+    </div>
+
+    <div id="overlay">
+        <div class="title">手势贪吃蛇</div>
+        <div class="loader-container" id="loader">
+            <div class="loader-bar"></div>
+        </div>
+        <button class="start-btn" id="startBtn">开始游戏</button>
+        <div class="status-text" id="status">正在加载 AI 视觉模型...</div>
+    </div>
+
+    <script>
+        /**
+         * 游戏配置
+         */
+        const config = {
+            smoothness: 0.08,    // 0.05-0.1 之间，越低越有"游动"感
+            snakeSize: 18,       // 蛇身半径
+            bodySpacing: 6,      // 身体节点间距
+            initialLength: 20,   // 初始长度
+            growAmount: 8,       // 吃到苹果增加的节点数
+            appleSize: 14,
+            maxVisualLength: 300 // 【性能保护】蛇身最大显示节点数，防止卡顿，不影响分数
+        };
+
+        const state = {
+            isPlaying: false,
+            score: 0,
+            hx: window.innerWidth / 2, // 蛇头坐标
+            hy: window.innerHeight / 2,
+            tx: window.innerWidth / 2, // 目标坐标
+            ty: window.innerHeight / 2,
+            angle: 0,
+            hasHand: false
+        };
+
+        // DOM 元素
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const video = document.getElementById('inputVideo');
+        const scoreEl = document.getElementById('scoreVal');
+        const scoreBoard = document.getElementById('scoreBoard');
+        const overlay = document.getElementById('overlay');
+        const startBtn = document.getElementById('startBtn');
+        const statusText = document.getElementById('status');
+        const loader = document.getElementById('loader');
+
+        let particles = [];
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            if (!state.isPlaying) {
+                state.hx = state.tx = canvas.width / 2;
+                state.hy = state.ty = canvas.height / 2;
+            }
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 粒子特效类
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 4 + 2;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.life = 1.0;
+                this.decay = Math.random() * 0.03 + 0.02;
+                this.color = color;
+                this.size = Math.random() * 4 + 2;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vx *= 0.92;
+                this.vy *= 0.92;
+                this.life -= this.decay;
+            }
+            draw(ctx) {
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, this.life);
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // 蛇类
+        class Snake {
+            constructor() {
+                this.path = [];
+                for(let i=0; i<config.initialLength * config.bodySpacing; i++) {
+                    this.path.push({x: state.hx, y: state.hy});
+                }
+            }
+
+            update() {
+                // 1. 平滑移动
+                const dx = state.tx - state.hx;
+                const dy = state.ty - state.hy;
+                state.hx += dx * config.smoothness;
+                state.hy += dy * config.smoothness;
+
+                // 2. 头部旋转
+                if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+                    let targetAngle = Math.atan2(dy, dx);
+                    let diff = targetAngle - state.angle;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    state.angle += diff * 0.15;
+                }
+
+                // 3. 记录路径
+                this.path.unshift({x: state.hx, y: state.hy});
+                
+                // 【无限分数逻辑修改】
+                // 计算理论上的蛇身长度
+                const theoreticalLen = (state.score / 10) * config.growAmount + config.initialLength;
+                
+                // 将视觉长度限制在 maxVisualLength，防止渲染过多节点导致卡顿
+                // 这意味着分数为 10000 时，蛇身不会无限长满整个宇宙，而是保持在一个很长但流畅的长度
+                const currentDrawLen = Math.min(theoreticalLen, config.maxVisualLength);
+                
+                // 移除多余的路径点
+                while(this.path.length > (currentDrawLen * config.bodySpacing + 10)) {
+                    this.path.pop();
+                }
+            }
+
+            draw() {
+                // 如果蛇非常长，降低阴影渲染以提高帧率
+                const isSuperLong = this.path.length > 500;
+                ctx.shadowBlur = isSuperLong ? 0 : 15;
+                ctx.shadowColor = "rgba(0, 150, 136, 0.3)";
+
+                const drawLen = Math.floor(this.path.length / config.bodySpacing);
+
+                for (let i = drawLen; i >= 1; i--) {
+                    const idx = i * config.bodySpacing;
+                    if (idx >= this.path.length) continue;
+                    
+                    const p = this.path[idx];
+                    
+                    // 身体渐变
+                    const sizeRatio = 1 - (i / (drawLen + 20));
+                    const size = Math.max(config.snakeSize * 0.5, config.snakeSize * sizeRatio);
+                    
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
+                    
+                    // 彩虹色
+                    const hue = 160 + (i * 2) % 60;
+                    ctx.fillStyle = `hsl(${hue}, 85%, 60%)`;
+                    ctx.fill();
+                }
+
+                ctx.shadowBlur = 0;
+                this.drawHead();
+            }
+
+            drawHead() {
+                ctx.save();
+                ctx.translate(state.hx, state.hy);
+                ctx.rotate(state.angle);
+
+                // 头
+                ctx.fillStyle = '#26a69a';
+                ctx.beginPath();
+                ctx.ellipse(0, 0, config.snakeSize + 2, config.snakeSize, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 眼
+                ctx.fillStyle = 'white';
+                ctx.beginPath();
+                ctx.arc(8, -7, 6, 0, Math.PI * 2);
+                ctx.arc(8, 7, 6, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 珠
+                ctx.fillStyle = '#111';
+                ctx.beginPath();
+                ctx.arc(10, -7, 2.5, 0, Math.PI * 2);
+                ctx.arc(10, 7, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 信子
+                const time = Date.now() / 200;
+                if (Math.sin(time * 0.5) > 0.8) {
+                    const tongueLen = 10 + Math.sin(time * 20) * 5;
+                    ctx.strokeStyle = '#ff5252';
+                    ctx.lineWidth = 2;
+                    ctx.lineCap = 'round';
+                    ctx.beginPath();
+                    ctx.moveTo(10, 0);
+                    ctx.lineTo(10 + tongueLen, 0);
+                    ctx.moveTo(10 + tongueLen, 0);
+                    ctx.lineTo(10 + tongueLen + 4, -3);
+                    ctx.moveTo(10 + tongueLen, 0);
+                    ctx.lineTo(10 + tongueLen + 4, 3);
+                    ctx.stroke();
+                }
+
+                ctx.restore();
+            }
+        }
+
+        class Apple {
+            constructor() { this.respawn(); }
+            respawn() {
+                const pad = 60;
+                this.x = pad + Math.random() * (canvas.width - pad * 2);
+                this.y = pad + Math.random() * (canvas.height - pad * 2);
+            }
+            draw() {
+                const float = Math.sin(Date.now() / 300) * 3;
+                ctx.save();
+                ctx.translate(this.x, this.y + float);
+                ctx.shadowColor = "rgba(255, 82, 82, 0.4)";
+                ctx.shadowBlur = 15;
+                
+                ctx.fillStyle = '#ff5252';
+                ctx.beginPath();
+                ctx.arc(0, 0, config.appleSize, 0, Math.PI * 2);
+                ctx.fill();
+                
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = '#8bc34a';
+                ctx.beginPath();
+                ctx.ellipse(4, -10, 6, 3, Math.PI/3, 0, Math.PI*2);
+                ctx.fill();
+                
+                ctx.fillStyle = 'rgba(255,255,255,0.5)';
+                ctx.beginPath();
+                ctx.arc(-4, -4, 4, 0, Math.PI*2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        const snake = new Snake();
+        const apple = new Apple();
+
+        function loop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            snake.update();
+            apple.draw();
+            snake.draw();
+
+            for(let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.update();
+                p.draw(ctx);
+                if(p.life <= 0) particles.splice(i, 1);
+            }
+
+            // 碰撞检测
+            const dx = state.hx - apple.x;
+            const dy = state.hy - apple.y;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            
+            if(dist < config.snakeSize + config.appleSize + 5) {
+                // 加分 (无限增加)
+                state.score += 10;
+                scoreEl.innerText = state.score;
+                
+                scoreBoard.classList.remove('pop');
+                void scoreBoard.offsetWidth;
+                scoreBoard.classList.add('pop');
+
+                for(let i=0; i<12; i++) {
+                    const color = `hsl(${Math.random()*40 + 340}, 90%, 60%)`;
+                    particles.push(new Particle(apple.x, apple.y, color));
+                }
+
+                apple.respawn();
+            }
+
+            if(!state.hasHand && state.isPlaying) {
+                drawGuide();
+            }
+
+            requestAnimationFrame(loop);
+        }
+
+        function drawGuide() {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([8, 8]);
+            ctx.beginPath();
+            ctx.arc(canvas.width/2, canvas.height/2, 40, 0, Math.PI*2);
+            ctx.stroke();
+            ctx.fillStyle = 'rgba(100,100,100,0.4)';
+            ctx.font = '16px system-ui';
+            ctx.textAlign = 'center';
+            ctx.fillText("请将食指伸入镜头", canvas.width/2, canvas.height/2 + 65);
+            ctx.restore();
+        }
+
+        // MediaPipe 初始化
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 0, // Lite 模型，极速
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        hands.onResults((results) => {
+            if(overlay.style.opacity !== '0' && state.isPlaying) {
+                overlay.style.opacity = '0';
+                setTimeout(() => { overlay.style.display = 'none'; }, 500);
+            }
+
+            if (results.multiHandLandmarks.length > 0) {
+                state.hasHand = true;
+                const lm = results.multiHandLandmarks[0];
+                const tip = lm[8]; // 食指
+                
+                // 镜像翻转
+                const x = (1 - tip.x) * canvas.width;
+                const y = tip.y * canvas.height;
+
+                state.tx = Math.max(0, Math.min(canvas.width, x));
+                state.ty = Math.max(0, Math.min(canvas.height, y));
+            } else {
+                state.hasHand = false;
+            }
+        });
+
+        // 预加载
+        statusText.innerText = "正在预热 AI 引擎...";
+        hands.initialize().then(() => {
+            statusText.innerText = "准备就绪，点击开始";
+            loader.style.display = 'none';
+            startBtn.classList.add('ready');
+        });
+
+        const camera = new Camera(video, {
+            onFrame: async () => {
+                await hands.send({image: video});
+            },
+            width: 640,
+            height: 480
+        });
+
+        startBtn.addEventListener('click', () => {
+            startBtn.style.display = 'none';
+            statusText.innerText = "正在请求摄像头权限...";
+            loader.style.display = 'block';
+            
+            camera.start().then(() => {
+                state.isPlaying = true;
+                loop();
+            }).catch(err => {
+                console.error(err);
+                statusText.innerText = "无法开启摄像头，请检查权限";
+                statusText.style.color = "#ff5252";
+            });
+        });
+
+    </script>
+</body>
+</html>
